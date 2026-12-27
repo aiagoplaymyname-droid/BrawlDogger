@@ -19,9 +19,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Fix accessibility XML
+            - name: Fix accessibility XML
         run: |
-          sed -i '/android:description=/d' BrawlDodge/app/src/main/res/xml/accessibility_service_config.xml
+          FILE=$(find . -name accessibility_service_config.xml -print -quit)
+          if [ -n "$FILE" ]; then
+            sed -i '/android:description=/d' "$FILE"
+          else
+            echo "XML config not found, skipping fix"
+          fi
 
       - name: Build APK
         run: gradle -p BrawlDodge --no-daemon assembleDebug --stacktrace
