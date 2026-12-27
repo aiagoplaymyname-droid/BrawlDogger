@@ -1,130 +1,181 @@
-
-name: Build BrawlDodge APK
+name: Build Brawl Dodge APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    paths:
+      - 'BrawlDodge_GitHub_Source.zip'
+      - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: read
 
+concurrency:
+  group: brawldodge-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Build and verify Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Java 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK packages
+      - name: Install required Android SDK packages
+        shell: bash
         run: |
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: Gradle 8.6
+      - name: Set up Gradle 8.6
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.6'
 
-      - name: Extract source
+      - name: Extract source and repair accessibility description
         shell: bash
         run: |
           set -euo pipefail
-          test -f BrawlDodge_GitHub_Source.zip
+          ARCHIVE="BrawlDodge_GitHub_Source.zip"
+          if [[ ! -s "$ARCHIVE" ]]; then
+            echo "ERROR: $ARCHIVE is missing or empty in the repository root."
+            echo "Upload the source ZIP to the repository root with this exact filename."
+            exit 1
+          fi
+
           mkdir -p source
-          unzip -oq BrawlDodge_GitHub_Source.zip -d source
+          unzip -oq "$ARCHIVE" -d source
 
-          PROJECT="source/BrawlDodge"
+          mapfile -t SETTINGS_FILES < <(find source -type f -name settings.gradle -print)
+          if [[ ${#SETTINGS_FILES[@]} -ne 1 ]]; then
+            echo "ERROR: expected exactly one settings.gradle in the ZIP; found ${#SETTINGS_FILES[@]}"
+            find source -maxdepth 5 -type f -print | sort
+            exit 1
+          fi
 
-          test -f "$PROJECT/settings.gradle"
-          test -f "$PROJECT/app/build.gradle"
-          test -f "$PROJECT/app/src/main/AndroidManifest.xml"
+          PROJECT_DIR="$(dirname "${SETTINGS_FILES[0]}")"
+          REQUIRED_FILES=(
+            "$PROJECT_DIR/build.gradle"
+            "$PROJECT_DIR/app/build.gradle"
+            "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+            "$PROJECT_DIR/app/src/main/res/xml/accessibility_service_config.xml"
+          )
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "ERROR: required project file is missing or empty: $file"
+              exit 1
+            fi
+          done
 
-          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project located at: $PROJECT_DIR"
 
-      - name: Fix Android string resource
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          PROJECT_DIR="$PROJECT_DIR" python3 - <<'PY'
+          import os
           import xml.etree.ElementTree as ET
+          from pathlib import Path
 
-          root = Path("source/BrawlDodge/app/src/main")
-          xml = root / "res/xml/accessibility_service_config.xml"
-          values = root / "res/values"
-          strings = values / "strings.xml"
+          project = Path(os.environ["PROJECT_DIR"])
+          android_uri = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", android_uri)
+          description_key = "accessibility_service_description"
+          description_text = (
+              "Позволяет Brawl Dodge выполнять жесты движения "
+              "по команде пользователя"
+          )
 
-          if not xml.is_file():
-              raise SystemExit(f"Missing file: {xml}")
+          config = project / "app/src/main/res/xml/accessibility_service_config.xml"
+          config_tree = ET.parse(config)
+          config_root = config_tree.getroot()
+          config_root.set(
+              f"{{{android_uri}}}description",
+              f"@string/{description_key}"
+          )
+          config_tree.write(config, encoding="utf-8", xml_declaration=True)
 
-          content = xml.read_text(encoding="utf-8")
-
-          pattern = r'android:description\s*=\s*"[^"]*"'
-          replacement = 'android:description="@string/accessibility_service_description"'
-
-          if re.search(pattern, content):
-              content = re.sub(pattern, replacement, content)
+          values_dir = project / "app/src/main/res/values"
+          values_dir.mkdir(parents=True, exist_ok=True)
+          strings_file = values_dir / "strings.xml"
+          if strings_file.exists():
+              strings_tree = ET.parse(strings_file)
+              strings_root = strings_tree.getroot()
+              if strings_root.tag != "resources":
+                  raise SystemExit("ERROR: strings.xml must have <resources> as its root")
           else:
-              content = content.replace(
-                  "/>",
-                  ' android:description="@string/accessibility_service_description" />',
-                  1
+              strings_root = ET.Element("resources")
+              strings_tree = ET.ElementTree(strings_root)
+
+          matches = [
+              item for item in strings_root.findall("string")
+              if item.get("name") == description_key
+          ]
+          if len(matches) > 1:
+              raise SystemExit(
+                  f"ERROR: duplicate string resource: {description_key}"
               )
+          resource = matches[0] if matches else ET.SubElement(
+              strings_root, "string", {"name": description_key}
+          )
+          resource.text = description_text
+          strings_tree.write(strings_file, encoding="utf-8", xml_declaration=True)
 
-          ET.fromstring(content)
-          xml.write_text(content, encoding="utf-8")
+          # Parse both resources again and verify the reference resolves.
+          patched_config = ET.parse(config).getroot()
+          actual_ref = patched_config.get(f"{{{android_uri}}}description")
+          if actual_ref != f"@string/{description_key}":
+              raise SystemExit(f"ERROR: accessibility description patch failed: {actual_ref!r}")
+          patched_strings = ET.parse(strings_file).getroot()
+          resolved = [
+              item for item in patched_strings.findall("string")
+              if item.get("name") == description_key
+          ]
+          if len(resolved) != 1 or not (resolved[0].text or "").strip():
+              raise SystemExit("ERROR: accessibility description string resource is missing")
 
-          values.mkdir(parents=True, exist_ok=True)
-
-          if strings.exists():
-              existing = strings.read_text(encoding="utf-8")
-              if "accessibility_service_description" not in existing:
-                  existing = existing.replace(
-                      "</resources>",
-                      '    <string name="accessibility_service_description">Позволяет Brawl Dodge выполнять жесты движения по команде пользователя</string>\n</resources>'
-                  )
-                  strings.write_text(existing, encoding="utf-8")
-          else:
-              strings.write_text(
-                  '<?xml version="1.0" encoding="utf-8"?>\n'
-                  '<resources>\n'
-                  '    <string name="accessibility_service_description">Позволяет Brawl Dodge выполнять жесты движения по команде пользователя</string>\n'
-                  '</resources>\n',
-                  encoding="utf-8"
-              )
-
-          ET.parse(strings)
-          print("Accessibility description resource fixed")
+          print("Accessibility XML and string resource validated successfully.")
           PY
 
-      - name: Build APK
+      - name: Build debug APK
+        shell: bash
         run: |
-          gradle -p "$PROJECT" \
-            --no-daemon \
-            clean assembleDebug \
-            --stacktrace
+          set -euo pipefail
+          gradle -p "$PROJECT_DIR" --no-daemon --stacktrace clean assembleDebug
 
-      - name: Verify APK
+      - name: Verify APK package and file
+        shell: bash
         run: |
-          test -s "$PROJECT/app/build/outputs/apk/debug/app-debug.apk"
+          set -euo pipefail
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          if [[ ! -s "$APK" ]]; then
+            echo "ERROR: Gradle finished but APK is missing or empty: $APK"
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          sed -n '1,8p' "$RUNNER_TEMP/apk-badging.txt"
+          sha256sum "$APK"
+          ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BrawlDodge-debug
-          path: source/BrawlDodge/app/build/outputs/apk/debug/app-debug.apk
+          name: BrawlDodge-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
