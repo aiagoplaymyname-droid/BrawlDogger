@@ -4,8 +4,7 @@ name: Build BrawlDodge APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -16,78 +15,102 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK
+      - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Set up Gradle 8.6
+      - name: Gradle 8.6
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.6'
 
-      - name: Extract and validate source
+      - name: Extract source
         shell: bash
         run: |
           set -euo pipefail
-
-          test -s BrawlDodge_GitHub_Source.zip
-
+          test -f BrawlDodge_GitHub_Source.zip
           mkdir -p source
           unzip -oq BrawlDodge_GitHub_Source.zip -d source
 
           PROJECT="source/BrawlDodge"
 
           test -f "$PROJECT/settings.gradle"
-          test -f "$PROJECT/build.gradle"
           test -f "$PROJECT/app/build.gradle"
           test -f "$PROJECT/app/src/main/AndroidManifest.xml"
 
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
 
-      - name: Fix accessibility XML
+      - name: Fix Android string resource
         shell: bash
         run: |
           set -euo pipefail
 
-          XML="$PROJECT/app/src/main/res/xml/accessibility_service_config.xml"
-          test -f "$XML"
-
-          python3 - "$XML" <<'PY'
-          import re
-          import sys
-          import xml.etree.ElementTree as ET
+          python3 - <<'PY'
           from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
 
-          path = Path(sys.argv[1])
-          content = path.read_text(encoding="utf-8")
+          root = Path("source/BrawlDodge/app/src/main")
+          xml = root / "res/xml/accessibility_service_config.xml"
+          values = root / "res/values"
+          strings = values / "strings.xml"
 
-          content = re.sub(
-              r'\s+android:description\s*=\s*"[^"]*"',
-              '',
-              content
-          )
+          if not xml.is_file():
+              raise SystemExit(f"Missing file: {xml}")
+
+          content = xml.read_text(encoding="utf-8")
+
+          pattern = r'android:description\s*=\s*"[^"]*"'
+          replacement = 'android:description="@string/accessibility_service_description"'
+
+          if re.search(pattern, content):
+              content = re.sub(pattern, replacement, content)
+          else:
+              content = content.replace(
+                  "/>",
+                  ' android:description="@string/accessibility_service_description" />',
+                  1
+              )
 
           ET.fromstring(content)
-          path.write_text(content, encoding="utf-8")
+          xml.write_text(content, encoding="utf-8")
 
-          print("Accessibility XML fixed and validated")
+          values.mkdir(parents=True, exist_ok=True)
+
+          if strings.exists():
+              existing = strings.read_text(encoding="utf-8")
+              if "accessibility_service_description" not in existing:
+                  existing = existing.replace(
+                      "</resources>",
+                      '    <string name="accessibility_service_description">Позволяет Brawl Dodge выполнять жесты движения по команде пользователя</string>\n</resources>'
+                  )
+                  strings.write_text(existing, encoding="utf-8")
+          else:
+              strings.write_text(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<resources>\n'
+                  '    <string name="accessibility_service_description">Позволяет Brawl Dodge выполнять жесты движения по команде пользователя</string>\n'
+                  '</resources>\n',
+                  encoding="utf-8"
+              )
+
+          ET.parse(strings)
+          print("Accessibility description resource fixed")
           PY
 
-      - name: Build debug APK
+      - name: Build APK
         run: |
           gradle -p "$PROJECT" \
             --no-daemon \
@@ -97,12 +120,11 @@ jobs:
       - name: Verify APK
         run: |
           test -s "$PROJECT/app/build/outputs/apk/debug/app-debug.apk"
-          ls -lh "$PROJECT/app/build/outputs/apk/debug/app-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BrawlDodge-debug-apk
+          name: BrawlDodge-debug
           path: source/BrawlDodge/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
