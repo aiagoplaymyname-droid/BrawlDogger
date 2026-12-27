@@ -3,14 +3,16 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Download source
         uses: actions/checkout@v4
 
       - name: Set up Java
@@ -19,20 +21,55 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-            - name: Fix accessibility XML
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         run: |
-          FILE=$(find . -name accessibility_service_config.xml -print -quit)
-          if [ -n "$FILE" ]; then
-            sed -i '/android:description=/d' "$FILE"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.6'
+
+      - name: Find project and fix XML
+        shell: bash
+        run: |
+          PROJECT_DIR=$(find . -name settings.gradle -not -path '*/.gradle/*' -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: settings.gradle not found"
+            find . -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "Android project: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          XML=$(find "$PROJECT_DIR" -name accessibility_service_config.xml -print -quit)
+
+          if [ -n "$XML" ]; then
+            python3 - "$XML" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text(encoding="utf-8")
+          s = re.sub(r'\s+android:description\s*=\s*"[^"]*"', '', s)
+          p.write_text(s, encoding="utf-8")
+          print("Fixed:", p)
+          PY
           else
-            echo "XML config not found, skipping fix"
+            echo "Accessibility XML not found; continuing"
           fi
 
       - name: Build APK
-        run: gradle -p BrawlDodge --no-daemon assembleDebug --stacktrace
+        run: gradle -p "$PROJECT_DIR" --no-daemon assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BrawlDodge-debug
-          path: BrawlDodge/app/build/outputs/apk/debug/*.apk
+          path: '**/build/outputs/apk/debug/*.apk'
+          if-no-files-found: error
