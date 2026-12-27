@@ -1,10 +1,9 @@
 
-name: Build APK
+name: Build BrawlDodge APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -12,74 +11,71 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android project
+      - name: Locate Android project
         shell: bash
         run: |
-          ZIP="$(find . -maxdepth 3 -name 'BrawlDodge_GitHub_Source.zip' -print -quit)"
+          PROJECT="$(find . -type f -name settings.gradle \
+            -not -path '*/.gradle/*' -print -quit)"
 
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: BrawlDodge_GitHub_Source.zip not found"
-            find . -maxdepth 4 -type f
+          if [ -z "$PROJECT" ]; then
+            ZIP="$(find . -type f -name '*.zip' -print -quit)"
+
+            if [ -z "$ZIP" ]; then
+              echo "ERROR: No settings.gradle or ZIP archive found"
+              find . -maxdepth 4 -type f
+              exit 1
+            fi
+
+            mkdir -p .build-source
+            unzip -o "$ZIP" -d .build-source
+
+            PROJECT="$(find .build-source -type f \
+              -name settings.gradle -print -quit)"
+          fi
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Android Gradle project not found"
+            find . -maxdepth 5 -type f
             exit 1
           fi
 
-          mkdir -p source
-          unzip -o "$ZIP" -d source
-
-          PROJECT_DIR="$(find source -name settings.gradle -printf '%h\n' | head -n 1)"
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: settings.gradle not found after extraction"
-            find source -maxdepth 5 -type f
-            exit 1
-          fi
-
+          PROJECT_DIR="$(dirname "$PROJECT")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found: $PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
 
-      - name: Set up Android SDK
+      - name: Configure Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK components
         run: |
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Fix accessibility XML
+      - name: Fix accessibility description
         shell: bash
         run: |
-          XML="$(find "$PROJECT_DIR" -name accessibility_service_config.xml -print -quit)"
+          XML="$(find "$PROJECT_DIR" -type f \
+            -name accessibility_service_config.xml -print -quit)"
 
-          if [ -z "$XML" ]; then
-            echo "ERROR: accessibility_service_config.xml not found"
-            exit 1
+          if [ -n "$XML" ]; then
+            sed -i '/android:description=/d' "$XML"
+            echo "Accessibility XML fixed: $XML"
+          else
+            echo "No accessibility XML found; continuing"
           fi
 
-          python3 - "$XML" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          content = path.read_text(encoding="utf-8")
-          content = re.sub(
-              r'\s+android:description\s*=\s*"[^"]*"',
-              '',
-              content
-          )
-          path.write_text(content, encoding="utf-8")
-          print("Fixed:", path)
-          PY
-
-      - name: Set up Gradle
+      - name: Install Gradle 8.6
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.6'
@@ -92,5 +88,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BrawlDodge-debug
-          path: source/**/app/build/outputs/apk/debug/*.apk
+          path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
+          retention-days: 14
