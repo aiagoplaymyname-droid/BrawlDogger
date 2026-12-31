@@ -104,8 +104,9 @@ class ProjectileMotionDetector {
         val blobs = components(mask, pixels, w, h, image.timestamp)
         updateTracks(blobs)
 
-        val playerX = w * 0.50f
-        val playerY = h * 0.53f
+        // The recorded training match places the controlled brawler slightly left of center.
+        val playerX = w * 0.45f
+        val playerY = h * 0.54f
         val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - lastThreatAt < 450L) return null
 
@@ -150,7 +151,8 @@ class ProjectileMotionDetector {
             val missDistance = distance(closestX, closestY, playerX, playerY)
             val currentDistance = distance(last.x, last.y, playerX, playerY)
 
-            if (missDistance > 9.0f || currentDistance !in 8f..82f) continue
+            if (missDistance > 10.5f || currentDistance !in 7f..92f) continue
+            if (!hasRedMarkedShooterBehind(pixels, w, h, last, vx, vy)) continue
 
             // Move perpendicular to the incoming trajectory, toward the side with
             // more screen space. This is deterministic, not a random left/right flip.
@@ -169,6 +171,37 @@ class ProjectileMotionDetector {
             return Threat(dodgeX, dodgeY)
         }
         return null
+    }
+
+    /** Require the projectile's backward path to lead toward the red-ringed enemy. */
+    private fun hasRedMarkedShooterBehind(
+        pixels: IntArray, w: Int, h: Int, projectile: Blob, vx: Float, vy: Float
+    ): Boolean {
+        val speed = sqrt(vx * vx + vy * vy)
+        if (speed < 1f) return false
+        val backX = -vx / speed
+        val backY = -vy / speed
+
+        // Search along the recent backward ray for the red/orange target ring.
+        for (distanceBack in 7..42 step 3) {
+            val cx = (projectile.x + backX * distanceBack).toInt()
+            val cy = (projectile.y + backY * distanceBack).toInt()
+            var redSamples = 0
+            for (oy in -4..4) for (ox in -4..4) {
+                val x = cx + ox
+                val y = cy + oy
+                if (x !in 0 until w || y !in 0 until h) continue
+                val color = pixels[y * w + x]
+                val r = (color shr 16) and 255
+                val g = (color shr 8) and 255
+                val b = color and 255
+                if (r >= 115 && r > g * 1.30f && r > b * 1.18f && g < 185) {
+                    redSamples++
+                }
+            }
+            if (redSamples >= 3) return true
+        }
+        return false
     }
 
     private fun updateTracks(blobs: List<Blob>) {
@@ -260,7 +293,7 @@ class ProjectileMotionDetector {
 
             val width = maxX - minX + 1
             val height = maxY - minY + 1
-            if (count !in 3..42 || width !in 2..9 || height !in 2..9) continue
+            if (count !in 3..120 || width !in 2..18 || height !in 2..18) continue
 
             result.add(
                 Blob(
