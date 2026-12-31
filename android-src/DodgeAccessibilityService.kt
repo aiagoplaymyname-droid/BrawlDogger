@@ -41,8 +41,13 @@ class DodgeAccessibilityService : AccessibilityService() {
         }
         val button = Button(this).apply {
             text = "DODGE OFF"
-            textSize = 12f
+            textSize = 10f
             isAllCaps = false
+            // Keep all three diagnostic lines visible on Android's single-line Button styles.
+            minLines = 3
+            maxLines = 3
+            gravity = Gravity.CENTER
+            setPadding(12, 8, 12, 8)
             setOnClickListener {
                 dodgeEnabled = !dodgeEnabled
                 refreshOverlayText()
