@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -23,7 +24,6 @@ class DodgeAccessibilityService : AccessibilityService() {
     @Volatile private var dodgeEnabled = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastDodgeAt = 0L
-    private var alternate = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -112,41 +112,48 @@ class DodgeAccessibilityService : AccessibilityService() {
         dodgeEnabled = false
     }
 
-    fun onProjectileThreat(axis: ProjectileMotionDetector.DodgeAxis) {
+    fun onProjectileThreat(threat: ProjectileMotionDetector.Threat) {
         if (!dodgeEnabled) return
         mainHandler.post {
-            if (!dodgeEnabled) return@post
+            if (!dodgeEnabled || !isBrawlStarsForeground()) return@post
             val now = SystemClock.uptimeMillis()
-            if (now - lastDodgeAt < 850L) return@post
+            if (now - lastDodgeAt < 1100L) return@post
             lastDodgeAt = now
-            alternate = !alternate
-            dispatchDodge(axis, alternate)
+            dispatchDodge(threat.moveX, threat.moveY)
         }
     }
 
-    private fun dispatchDodge(axis: ProjectileMotionDetector.DodgeAxis, side: Boolean) {
+    private fun isBrawlStarsForeground(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val packageName = root.packageName?.toString()
+        root.recycle()
+        return packageName == GAME_PACKAGE
+    }
+
+    private fun dispatchDodge(moveX: Float, moveY: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val length = hypot(moveX, moveY)
+        if (length < 0.01f) return
+
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels.toFloat()
         val height = metrics.heightPixels.toFloat()
-        // Approximate default Brawl Stars joystick position; custom layouts need tuning.
+
+        // Brawl Stars' default lower-left virtual joystick; custom layouts need calibration.
         val startX = width * 0.16f
         val startY = height * 0.79f
-        val distance = min(width, height) * 0.12f
-        val dx = if (axis == ProjectileMotionDetector.DodgeAxis.HORIZONTAL) {
-            if (side) distance else -distance
-        } else 0f
-        val dy = if (axis == ProjectileMotionDetector.DodgeAxis.VERTICAL) {
-            if (side) distance else -distance
-        } else 0f
-        val endX = (startX + dx).coerceIn(2f, max(2f, width - 2f))
-        val endY = (startY + dy).coerceIn(2f, max(2f, height - 2f))
+        val drag = min(width, height) * 0.13f
+        val dx = (moveX / length) * drag
+        val dy = (moveY / length) * drag
+        val endX = (startX + dx).coerceIn(width * 0.025f, width * 0.34f)
+        val endY = (startY + dy).coerceIn(height * 0.58f, height * 0.96f)
+
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 190))
             .build()
         dispatchGesture(gesture, null, null)
     }
@@ -165,6 +172,7 @@ class DodgeAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val GAME_PACKAGE = "com.supercell.brawlstars"
         @Volatile var instance: DodgeAccessibilityService? = null
     }
 }
