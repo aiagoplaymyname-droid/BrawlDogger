@@ -37,20 +37,29 @@ class ProjectileMotionDetector {
     private val tracks = ArrayList<Track>()
     private var nextTrackId = 1
     private var lastThreatAt = 0L
+    @Volatile var diagnosticStatus: String = "анализ: ожидание"
+        private set
 
     fun reset() {
         previousPixels = null
         tracks.clear()
         nextTrackId = 1
         lastThreatAt = 0L
+        diagnosticStatus = "анализ: ожидание"
     }
 
     fun analyze(image: Image): Threat? {
-        val plane = image.planes.firstOrNull() ?: return null
+        val plane = image.planes.firstOrNull() ?: run {
+            diagnosticStatus = "кадр: нет данных"
+            return null
+        }
         val buffer = plane.buffer.duplicate()
         val srcW = image.width
         val srcH = image.height
-        if (srcW <= 0 || srcH <= 0 || plane.pixelStride < 3) return null
+        if (srcW <= 0 || srcH <= 0 || plane.pixelStride < 3) {
+            diagnosticStatus = "кадр: формат не поддержан"
+            return null
+        }
 
         // Fixed small frame keeps CPU load predictable on mid-range phones.
         val w = 180
@@ -71,7 +80,10 @@ class ProjectileMotionDetector {
 
         val old = previousPixels
         previousPixels = pixels
-        if (old == null) return null
+        if (old == null) {
+            diagnosticStatus = "анализ: сбор первого кадра"
+            return null
+        }
 
         val mask = BooleanArray(w * h)
         // Ignore most status-bar / joystick / screen-edge animation noise.
@@ -103,12 +115,16 @@ class ProjectileMotionDetector {
 
         val blobs = components(mask, pixels, w, h, image.timestamp)
         updateTracks(blobs)
+        diagnosticStatus = "объекты:${blobs.size} треки:${tracks.size}"
 
         // The recorded training match places the controlled brawler slightly left of center.
         val playerX = w * 0.45f
         val playerY = h * 0.54f
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastThreatAt < 450L) return null
+        if (nowMs - lastThreatAt < 450L) {
+            diagnosticStatus = "пауза • объекты:${blobs.size} треки:${tracks.size}"
+            return null
+        }
 
         for (track in tracks) {
             if (track.triggered || track.history.size < 3) continue
@@ -152,7 +168,6 @@ class ProjectileMotionDetector {
             val currentDistance = distance(last.x, last.y, playerX, playerY)
 
             if (missDistance > 10.5f || currentDistance !in 7f..92f) continue
-            if (!hasRedMarkedShooterBehind(pixels, w, h, last, vx, vy)) continue
 
             // Move perpendicular to the incoming trajectory, toward the side with
             // more screen space. This is deterministic, not a random left/right flip.
@@ -168,40 +183,11 @@ class ProjectileMotionDetector {
 
             track.triggered = true
             lastThreatAt = nowMs
+            diagnosticStatus = "УГРОЗА • объекты:${blobs.size} треки:${tracks.size}"
             return Threat(dodgeX, dodgeY)
         }
+        diagnosticStatus = "угроз нет • объекты:${blobs.size} треки:${tracks.size}"
         return null
-    }
-
-    /** Require the projectile's backward path to lead toward the red-ringed enemy. */
-    private fun hasRedMarkedShooterBehind(
-        pixels: IntArray, w: Int, h: Int, projectile: Blob, vx: Float, vy: Float
-    ): Boolean {
-        val speed = sqrt(vx * vx + vy * vy)
-        if (speed < 1f) return false
-        val backX = -vx / speed
-        val backY = -vy / speed
-
-        // Search along the recent backward ray for the red/orange target ring.
-        for (distanceBack in 7..42 step 3) {
-            val cx = (projectile.x + backX * distanceBack).toInt()
-            val cy = (projectile.y + backY * distanceBack).toInt()
-            var redSamples = 0
-            for (oy in -4..4) for (ox in -4..4) {
-                val x = cx + ox
-                val y = cy + oy
-                if (x !in 0 until w || y !in 0 until h) continue
-                val color = pixels[y * w + x]
-                val r = (color shr 16) and 255
-                val g = (color shr 8) and 255
-                val b = color and 255
-                if (r >= 115 && r > g * 1.30f && r > b * 1.18f && g < 185) {
-                    redSamples++
-                }
-            }
-            if (redSamples >= 3) return true
-        }
-        return false
     }
 
     private fun updateTracks(blobs: List<Blob>) {

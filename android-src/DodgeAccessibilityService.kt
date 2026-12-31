@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,6 +25,8 @@ class DodgeAccessibilityService : AccessibilityService() {
     @Volatile private var dodgeEnabled = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastDodgeAt = 0L
+    @Volatile private var visionStatus = "анализ: ожидание"
+    @Volatile private var gestureStatus = "жестов нет"
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -42,7 +45,7 @@ class DodgeAccessibilityService : AccessibilityService() {
             isAllCaps = false
             setOnClickListener {
                 dodgeEnabled = !dodgeEnabled
-                text = if (dodgeEnabled) "DODGE ON" else "DODGE OFF"
+                refreshOverlayText()
             }
         }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -100,6 +103,7 @@ class DodgeAccessibilityService : AccessibilityService() {
         try {
             wm.addView(button, params)
             overlayButton = button
+            refreshOverlayText()
         } catch (_: Exception) {
             overlayButton = null
         }
@@ -112,21 +116,49 @@ class DodgeAccessibilityService : AccessibilityService() {
         dodgeEnabled = false
     }
 
+    fun updateVisionStatus(status: String) {
+        visionStatus = status
+        mainHandler.post { refreshOverlayText() }
+    }
+
+    private fun refreshOverlayText() {
+        overlayButton?.text = (if (dodgeEnabled) "DODGE ON" else "DODGE OFF") +
+            "\\n" + visionStatus + "\\n" + gestureStatus
+    }
+
+    private fun setGestureStatus(status: String) {
+        gestureStatus = status
+        refreshOverlayText()
+    }
+
     fun onProjectileThreat(threat: ProjectileMotionDetector.Threat) {
-        if (!dodgeEnabled) return
+        if (!dodgeEnabled) {
+            mainHandler.post { setGestureStatus("угроза найдена • OFF") }
+            return
+        }
         mainHandler.post {
-            if (!dodgeEnabled) return@post
+            if (!dodgeEnabled) {
+                setGestureStatus("угроза найдена • OFF")
+                return@post
+            }
             val now = SystemClock.uptimeMillis()
             if (now - lastDodgeAt < 450L) return@post
             lastDodgeAt = now
+            setGestureStatus("жест: отправка")
             dispatchDodge(threat.moveX, threat.moveY)
         }
     }
 
     private fun dispatchDodge(moveX: Float, moveY: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            setGestureStatus("жест: Android < 7")
+            return
+        }
         val length = sqrt(moveX * moveX + moveY * moveY)
-        if (length < 0.01f) return
+        if (length < 0.01f) {
+            setGestureStatus("жест: неверное направление")
+            return
+        }
 
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels.toFloat()
@@ -149,7 +181,24 @@ class DodgeAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 190))
             .build()
-        dispatchGesture(gesture, null, null)
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                setGestureStatus("жест: выполнен")
+                Log.i("BrawlDodge", "Gesture completed")
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                setGestureStatus("жест: отменён")
+                Log.w("BrawlDodge", "Gesture cancelled")
+            }
+        }, mainHandler)
+        if (accepted) {
+            setGestureStatus("жест: принят системой")
+            Log.i("BrawlDodge", "Gesture accepted by AccessibilityService")
+        } else {
+            setGestureStatus("жест: отклонён системой")
+            Log.e("BrawlDodge", "Gesture rejected by AccessibilityService")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

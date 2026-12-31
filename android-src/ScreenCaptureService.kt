@@ -25,6 +25,7 @@ class ScreenCaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var frameCount = 0L
     private var lastNotice = 0L
+    private var lastDiagnosticSent = 0L
     private val detector = ProjectileMotionDetector()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -82,10 +83,14 @@ class ScreenCaptureService : Service() {
             try {
                 frameCount++
                 val threat = detector.analyze(image)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastDiagnosticSent >= 750L) {
+                    lastDiagnosticSent = now
+                    DodgeAccessibilityService.instance?.updateVisionStatus(detector.diagnosticStatus)
+                }
                 if (threat != null) {
                     DodgeAccessibilityService.instance?.onProjectileThreat(threat)
                 }
-                val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastNotice > 5000L) {
                     lastNotice = now
                     updateNotification("Анализ экрана активен • кадров: " + frameCount)
