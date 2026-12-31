@@ -14,7 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
-import kotlin.math.hypot
+import kotlin.math.sqrt
 import kotlin.math.max
 import kotlin.math.min
 
@@ -132,7 +132,7 @@ class DodgeAccessibilityService : AccessibilityService() {
 
     private fun dispatchDodge(moveX: Float, moveY: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-        val length = hypot(moveX, moveY)
+        val length = sqrt(moveX * moveX + moveY * moveY)
         if (length < 0.01f) return
 
         val metrics = resources.displayMetrics
