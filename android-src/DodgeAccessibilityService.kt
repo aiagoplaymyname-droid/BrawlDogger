@@ -133,9 +133,10 @@ class DodgeAccessibilityService : AccessibilityService() {
         val height = metrics.heightPixels.toFloat()
 
         // Brawl Stars' default lower-left virtual joystick; custom layouts need calibration.
-        val startX = width * 0.16f
-        val startY = height * 0.79f
-        val drag = min(width, height) * 0.13f
+        // Calibrated to the visible lower-left joystick in the supplied tablet recording.
+        val startX = width * 0.14f
+        val startY = height * 0.89f
+        val drag = min(width, height) * 0.12f
         val dx = (moveX / length) * drag
         val dy = (moveY / length) * drag
         val endX = (startX + dx).coerceIn(width * 0.025f, width * 0.34f)
