@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "BrawlDodge_GitHub_Source.zip"
+      - "android-src/**"
       - ".github/workflows/build-apk.yml"
 
 permissions:
@@ -129,6 +130,8 @@ jobs:
           config_tree = ET.parse(config)
           config_root = config_tree.getroot()
           config_root.set(f"{{{android_ns}}}description", resource_ref)
+          config_root.set(f"{{{android_ns}}}canRetrieveWindowContent", "true")
+          config_root.set(f"{{{android_ns}}}packageNames", "com.supercell.brawlstars")
           config_tree.write(config, encoding="utf-8", xml_declaration=True)
 
           values_dir.mkdir(parents=True, exist_ok=True)
