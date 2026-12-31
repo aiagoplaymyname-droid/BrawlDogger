@@ -115,19 +115,12 @@ class DodgeAccessibilityService : AccessibilityService() {
     fun onProjectileThreat(threat: ProjectileMotionDetector.Threat) {
         if (!dodgeEnabled) return
         mainHandler.post {
-            if (!dodgeEnabled || !isBrawlStarsForeground()) return@post
+            if (!dodgeEnabled) return@post
             val now = SystemClock.uptimeMillis()
             if (now - lastDodgeAt < 450L) return@post
             lastDodgeAt = now
             dispatchDodge(threat.moveX, threat.moveY)
         }
-    }
-
-    private fun isBrawlStarsForeground(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val packageName = root.packageName?.toString()
-        root.recycle()
-        return packageName == GAME_PACKAGE
     }
 
     private fun dispatchDodge(moveX: Float, moveY: Float) {
@@ -172,7 +165,6 @@ class DodgeAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val GAME_PACKAGE = "com.supercell.brawlstars"
         @Volatile var instance: DodgeAccessibilityService? = null
     }
 }
