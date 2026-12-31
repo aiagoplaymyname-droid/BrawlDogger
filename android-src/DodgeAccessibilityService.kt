@@ -25,6 +25,7 @@ class DodgeAccessibilityService : AccessibilityService() {
     @Volatile private var dodgeEnabled = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastDodgeAt = 0L
+    @Volatile private var lastGestureAt = 0L
     @Volatile private var visionStatus = "анализ: ожидание"
     @Volatile private var gestureStatus = "жестов нет"
 
@@ -123,7 +124,13 @@ class DodgeAccessibilityService : AccessibilityService() {
 
     fun updateVisionStatus(status: String) {
         visionStatus = status
-        mainHandler.post { refreshOverlayText() }
+        mainHandler.post {
+            if (SystemClock.uptimeMillis() - lastGestureAt > 1200L &&
+                (gestureStatus == "жест: выполнен" || gestureStatus == "жест: принят системой")) {
+                gestureStatus = "жест: нет нового"
+            }
+            refreshOverlayText()
+        }
     }
 
     private fun refreshOverlayText() {
@@ -132,6 +139,7 @@ class DodgeAccessibilityService : AccessibilityService() {
     }
 
     private fun setGestureStatus(status: String) {
+        lastGestureAt = SystemClock.uptimeMillis()
         gestureStatus = status
         refreshOverlayText()
     }

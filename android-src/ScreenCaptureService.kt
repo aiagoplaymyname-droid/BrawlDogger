@@ -82,11 +82,11 @@ class ScreenCaptureService : Service() {
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 frameCount++
-                val threat = detector.analyze(image)
+                val threat = detector.analyze(image, frameCount)
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastDiagnosticSent >= 750L) {
                     lastDiagnosticSent = now
-                    DodgeAccessibilityService.instance?.updateVisionStatus(detector.diagnosticStatus)
+                    DodgeAccessibilityService.instance?.updateVisionStatus("кадр:$frameCount • ${detector.diagnosticStatus}")
                 }
                 if (threat != null) {
                     DodgeAccessibilityService.instance?.onProjectileThreat(threat)

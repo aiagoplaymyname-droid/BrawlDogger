@@ -48,7 +48,7 @@ class ProjectileMotionDetector {
         diagnosticStatus = "анализ: ожидание"
     }
 
-    fun analyze(image: Image): Threat? {
+    fun analyze(image: Image, frameNumber: Long = 0L): Threat? {
         val plane = image.planes.firstOrNull() ?: run {
             diagnosticStatus = "кадр: нет данных"
             return null
@@ -115,14 +115,14 @@ class ProjectileMotionDetector {
 
         val blobs = components(mask, pixels, w, h, image.timestamp)
         updateTracks(blobs)
-        diagnosticStatus = "объекты:${blobs.size} треки:${tracks.size}"
+        diagnosticStatus = diagnosticLine(frameNumber, blobs.size)
 
         // The recorded training match places the controlled brawler slightly left of center.
         val playerX = w * 0.45f
         val playerY = h * 0.54f
         val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - lastThreatAt < 450L) {
-            diagnosticStatus = "пауза • объекты:${blobs.size} треки:${tracks.size}"
+            diagnosticStatus = "кадр:$frameNumber • пауза после угрозы • цель:фикс.(45%,54%)"
             return null
         }
 
@@ -183,11 +183,25 @@ class ProjectileMotionDetector {
 
             track.triggered = true
             lastThreatAt = nowMs
-            diagnosticStatus = "УГРОЗА • объекты:${blobs.size} треки:${tracks.size}"
+            diagnosticStatus = "УГРОЗА id:${track.id} x:${last.x.toInt()} y:${last.y.toInt()} • ETA:${(t * 1000).toInt()}мс miss:${missDistance.toInt()}"
             return Threat(dodgeX, dodgeY)
         }
-        diagnosticStatus = "угроз нет • объекты:${blobs.size} треки:${tracks.size}"
+        diagnosticStatus = diagnosticLine(frameNumber, blobs.size)
         return null
+    }
+
+
+    private fun diagnosticLine(frameNumber: Long, blobCount: Int): String {
+        val moving = tracks.filter { it.history.size >= 2 }
+            .maxByOrNull { distance(it.last.x, it.last.y, it.history.first().x, it.history.first().y) }
+        if (moving == null) {
+            return "кадр:$frameNumber • цель:фикс.(45%,54%) • кандидатов:0"
+        }
+        val first = moving.history.first()
+        val last = moving.last
+        val dt = (last.timestampNs - first.timestampNs) / 1_000_000_000f
+        val speed = if (dt > 0f) distance(last.x, last.y, first.x, first.y) / dt else 0f
+        return "кадр:$frameNumber • цель:фикс.(45%,54%) • трек#${moving.id} x:${last.x.toInt()} y:${last.y.toInt()} v:${speed.toInt()}"
     }
 
     private fun updateTracks(blobs: List<Blob>) {
