@@ -20,7 +20,8 @@ class ProjectileMotionDetector {
 
     private data class Blob(
         val x: Float, val y: Float,
-        val r: Float, val g: Float, val b: Float
+        val r: Float, val g: Float, val b: Float,
+        val timestampNs: Long
     )
 
     private data class Track(
@@ -100,7 +101,7 @@ class ProjectileMotionDetector {
             }
         }
 
-        val blobs = components(mask, pixels, w, h)
+        val blobs = components(mask, pixels, w, h, image.timestamp)
         updateTracks(blobs)
 
         val playerX = w * 0.50f
@@ -112,21 +113,37 @@ class ProjectileMotionDetector {
             if (track.triggered || track.history.size < 3) continue
 
             val first = track.history.first()
+            val middle = track.history[track.history.lastIndex - 1]
             val last = track.last
-            val span = (track.history.size - 1).toFloat()
-            val vx = (last.x - first.x) / span
-            val vy = (last.y - first.y) / span
+            val elapsedSeconds = (last.timestampNs - first.timestampNs) / 1_000_000_000f
+            if (elapsedSeconds < 0.025f) continue
+
+            val vx = (last.x - first.x) / elapsedSeconds
+            val vy = (last.y - first.y) / elapsedSeconds
             val speed2 = vx * vx + vy * vy
-            if (speed2 < 0.8f || speed2 > 260f) continue
+            if (speed2 < 144f || speed2 > 90_000f) continue
+
+            // Reject tracks that are flickering or changing direction between frames.
+            val dt1 = (middle.timestampNs - first.timestampNs) / 1_000_000_000f
+            val dt2 = (last.timestampNs - middle.timestampNs) / 1_000_000_000f
+            if (dt1 <= 0f || dt2 <= 0f) continue
+            val vx1 = (middle.x - first.x) / dt1
+            val vy1 = (middle.y - first.y) / dt1
+            val vx2 = (last.x - middle.x) / dt2
+            val vy2 = (last.y - middle.y) / dt2
+            val segmentProduct = sqrt((vx1 * vx1 + vy1 * vy1) * (vx2 * vx2 + vy2 * vy2))
+            if (segmentProduct < 1f) continue
+            val directionAgreement = (vx1 * vx2 + vy1 * vy2) / segmentProduct
+            if (directionAgreement < 0.35f) continue
 
             val rx = playerX - last.x
             val ry = playerY - last.y
             val approach = rx * vx + ry * vy
             if (approach <= 0f) continue
 
+            // t is now seconds, independent of the phone's frame rate.
             val t = approach / speed2
-            // Reject objects that are already past the player or too far away in time.
-            if (t !in 0.35f..7.0f) continue
+            if (t !in 0.10f..0.65f) continue
 
             val closestX = last.x + vx * t
             val closestY = last.y + vy * t
@@ -189,7 +206,7 @@ class ProjectileMotionDetector {
         tracks.removeAll { it.missed > 1 || (it.triggered && it.missed > 0) }
     }
 
-    private fun components(mask: BooleanArray, pixels: IntArray, w: Int, h: Int): List<Blob> {
+    private fun components(mask: BooleanArray, pixels: IntArray, w: Int, h: Int, timestampNs: Long): List<Blob> {
         val seen = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         val result = ArrayList<Blob>()
@@ -251,7 +268,8 @@ class ProjectileMotionDetector {
                     sumY.toFloat() / count,
                     sumR.toFloat() / count,
                     sumG.toFloat() / count,
-                    sumB.toFloat() / count
+                    sumB.toFloat() / count,
+                    timestampNs
                 )
             )
         }
