@@ -17,6 +17,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.view.WindowManager
 import android.util.DisplayMetrics
+import android.util.Log
 
 class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
@@ -80,25 +81,37 @@ class ScreenCaptureService : Service() {
 
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+            frameCount++
+            var threat: ProjectileMotionDetector.Threat? = null
+            var analysisError: String? = null
             try {
-                frameCount++
-                val threat = detector.analyze(image, frameCount)
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastDiagnosticSent >= 750L) {
-                    lastDiagnosticSent = now
-                    DodgeAccessibilityService.instance?.updateVisionStatus("кадр:$frameCount • ${detector.diagnosticStatus}")
-                }
-                if (threat != null) {
-                    DodgeAccessibilityService.instance?.onProjectileThreat(threat)
-                }
-                if (now - lastNotice > 5000L) {
-                    lastNotice = now
-                    updateNotification("Анализ экрана активен • кадров: " + frameCount)
-                }
-            } catch (_: Exception) {
-                // Ignore a bad frame; the next frame will be analyzed.
+                threat = detector.analyze(image, frameCount)
+            } catch (e: Exception) {
+                // Never hide a broken analysis loop behind an old "кадр" value.
+                analysisError = "${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}"
+                Log.e("BrawlDodge", "Frame analysis failed at #$frameCount", e)
             } finally {
-                image.close()
+                try { image.close() } catch (e: Exception) {
+                    Log.w("BrawlDodge", "Image close failed", e)
+                }
+            }
+
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastDiagnosticSent >= 750L) {
+                lastDiagnosticSent = now
+                val status = if (analysisError != null) {
+                    "ОШИБКА кадра:$frameCount • $analysisError"
+                } else {
+                    "захват:OK • кадр:$frameCount • ${detector.diagnosticStatus}"
+                }
+                DodgeAccessibilityService.instance?.updateVisionStatus(status)
+            }
+            if (threat != null) {
+                DodgeAccessibilityService.instance?.onProjectileThreat(threat!!)
+            }
+            if (now - lastNotice > 5000L) {
+                lastNotice = now
+                updateNotification("Захват активен • кадров: " + frameCount)
             }
         }, handler)
 
