@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 /**
  * Conservative experimental detector:
  * - builds small moving, saturated components;
- * - follows them for at least three frames;
+ * - follows them across consecutive frames;
  * - only reports a track whose projected path crosses the player danger zone.
  *
  * It is still a visual heuristic, not a trained Brawl Stars projectile model.
@@ -107,7 +107,7 @@ class ProjectileMotionDetector {
         val playerX = w * 0.50f
         val playerY = h * 0.53f
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastThreatAt < 1100L) return null
+        if (nowMs - lastThreatAt < 450L) return null
 
         for (track in tracks) {
             if (track.triggered || track.history.size < 3) continue
@@ -121,7 +121,7 @@ class ProjectileMotionDetector {
             val vx = (last.x - first.x) / elapsedSeconds
             val vy = (last.y - first.y) / elapsedSeconds
             val speed2 = vx * vx + vy * vy
-            if (speed2 < 144f || speed2 > 90_000f) continue
+            if (speed2 < 100f || speed2 > 160_000f) continue
 
             // Reject tracks that are flickering or changing direction between frames.
             val dt1 = (middle.timestampNs - first.timestampNs) / 1_000_000_000f
@@ -143,14 +143,14 @@ class ProjectileMotionDetector {
 
             // t is now seconds, independent of the phone's frame rate.
             val t = approach / speed2
-            if (t !in 0.10f..0.65f) continue
+            if (t !in 0.08f..1.50f) continue
 
             val closestX = last.x + vx * t
             val closestY = last.y + vy * t
             val missDistance = distance(closestX, closestY, playerX, playerY)
             val currentDistance = distance(last.x, last.y, playerX, playerY)
 
-            if (missDistance > 6.5f || currentDistance !in 10f..48f) continue
+            if (missDistance > 9.0f || currentDistance !in 8f..82f) continue
 
             // Move perpendicular to the incoming trajectory, toward the side with
             // more screen space. This is deterministic, not a random left/right flip.
@@ -182,7 +182,7 @@ class ProjectileMotionDetector {
                 val d = distance(blob.x, blob.y, old.x, old.y)
                 val colorDelta =
                     abs(blob.r - old.r) + abs(blob.g - old.g) + abs(blob.b - old.b)
-                if (d <= 13f && colorDelta <= 190f && d < bestDistance) {
+                if (d <= 22f && colorDelta <= 230f && d < bestDistance) {
                     bestDistance = d
                     bestTrack = track
                 }
