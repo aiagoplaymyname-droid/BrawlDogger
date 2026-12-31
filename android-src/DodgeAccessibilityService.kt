@@ -117,7 +117,7 @@ class DodgeAccessibilityService : AccessibilityService() {
         mainHandler.post {
             if (!dodgeEnabled || !isBrawlStarsForeground()) return@post
             val now = SystemClock.uptimeMillis()
-            if (now - lastDodgeAt < 1100L) return@post
+            if (now - lastDodgeAt < 450L) return@post
             lastDodgeAt = now
             dispatchDodge(threat.moveX, threat.moveY)
         }
