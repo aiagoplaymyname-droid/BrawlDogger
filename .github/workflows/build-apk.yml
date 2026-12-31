@@ -169,24 +169,31 @@ jobs:
           # Align Java and Kotlin bytecode targets to JDK 17.
           app_gradle = project / "app/build.gradle"
           app_text = app_gradle.read_text(encoding="utf-8")
-          compile_options = """    compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          """
+          lines = app_text.splitlines()
           if "compileOptions" not in app_text:
-              marker = "    compileSdk 34\\n"
-              if marker not in app_text:
+              compile_index = next(
+                  (i for i, line in enumerate(lines) if line.strip() == "compileSdk 34"),
+                  None,
+              )
+              if compile_index is None:
                   raise SystemExit("Could not locate compileSdk declaration in app/build.gradle")
-              app_text = app_text.replace(marker, marker + compile_options, 1)
-          kotlin_target = """\ntasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          """
+              lines[compile_index + 1:compile_index + 1] = [
+                  "",
+                  "    compileOptions {",
+                  "        sourceCompatibility JavaVersion.VERSION_17",
+                  "        targetCompatibility JavaVersion.VERSION_17",
+                  "    }",
+              ]
+          app_text = "\n".join(lines).rstrip() + "\n"
+          kotlin_target = [
+              "tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {",
+              "    kotlinOptions {",
+              '        jvmTarget = "17"',
+              "    }",
+              "}",
+          ]
           if "KotlinCompile).configureEach" not in app_text:
-              app_text = app_text.rstrip() + kotlin_target + "\\n"
+              app_text += "\n" + "\n".join(kotlin_target) + "\n"
           app_gradle.write_text(app_text, encoding="utf-8")
           print("Java/Kotlin JVM target: 17")
 
