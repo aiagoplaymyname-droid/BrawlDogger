@@ -166,6 +166,30 @@ jobs:
           if len(matches) != 1 or not (matches[0].text or "").strip():
               raise SystemExit("Accessibility description string is missing or empty")
 
+          # Align Java and Kotlin bytecode targets to JDK 17.
+          app_gradle = project / "app/build.gradle"
+          app_text = app_gradle.read_text(encoding="utf-8")
+          compile_options = """    compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          """
+          if "compileOptions" not in app_text:
+              marker = "    compileSdk 34\\n"
+              if marker not in app_text:
+                  raise SystemExit("Could not locate compileSdk declaration in app/build.gradle")
+              app_text = app_text.replace(marker, marker + compile_options, 1)
+          kotlin_target = """\ntasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          """
+          if "KotlinCompile).configureEach" not in app_text:
+              app_text = app_text.rstrip() + kotlin_target + "\\n"
+          app_gradle.write_text(app_text, encoding="utf-8")
+          print("Java/Kotlin JVM target: 17")
+
           print("Accessibility service description resource: OK")
           PY
 
