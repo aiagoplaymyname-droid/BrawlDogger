@@ -69,7 +69,6 @@ class ScreenCaptureService : Service() {
         val handler = Handler(workerThread!!.looper)
         imageReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
 
-        // Register before createVirtualDisplay for Android 14+ MediaProjection rules.
         newProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 stopCapture()
