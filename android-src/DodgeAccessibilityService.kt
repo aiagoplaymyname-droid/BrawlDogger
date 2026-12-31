@@ -123,7 +123,7 @@ class DodgeAccessibilityService : AccessibilityService() {
 
     private fun refreshOverlayText() {
         overlayButton?.text = (if (dodgeEnabled) "DODGE ON" else "DODGE OFF") +
-            "\\n" + visionStatus + "\\n" + gestureStatus
+            "\n" + visionStatus + "\n" + gestureStatus
     }
 
     private fun setGestureStatus(status: String) {
