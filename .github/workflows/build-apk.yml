@@ -200,6 +200,38 @@ jobs:
           print("Accessibility service description resource: OK")
           PY
 
+      - name: Apply experimental live dodge implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE_DIR="$PROJECT_DIR/app/src/main/java/com/example/brawldodge"
+          mkdir -p "$PACKAGE_DIR"
+          cp "$GITHUB_WORKSPACE/android-src/ScreenCaptureService.kt" "$PACKAGE_DIR/ScreenCaptureService.kt"
+          cp "$GITHUB_WORKSPACE/android-src/ProjectileMotionDetector.kt" "$PACKAGE_DIR/ProjectileMotionDetector.kt"
+          cp "$GITHUB_WORKSPACE/android-src/DodgeAccessibilityService.kt" "$PACKAGE_DIR/DodgeAccessibilityService.kt"
+          python3 - "$PACKAGE_DIR/MainActivity.kt" <<'PY'
+          import sys
+          from pathlib import Path
+          main_file = Path(sys.argv[1])
+          source = main_file.read_text(encoding="utf-8")
+          source = source.replace(
+              "Прототип 0.3 — кнопка и захват экрана",
+              "Прототип 0.4 — экспериментальное уклонение",
+          )
+          source = source.replace(
+              "В этой сборке кадры только считываются и сразу освобождаются. ",
+              "При включённом DODGE приложение анализирует кадры и экспериментально ищет движущиеся объекты возле центра экрана. ",
+          )
+          source = source.replace(
+              "Распознавания снарядов и автоматического уклонения пока нет.",
+              "При обнаружении возможной угрозы выполняется короткое движение джойстика. Проверяй только в тренировке: детектор пока экспериментальный.",
+          )
+          if "Прототип 0.4 — экспериментальное уклонение" not in source:
+              raise SystemExit("Could not update MainActivity build description")
+          main_file.write_text(source, encoding="utf-8")
+          PY
+          echo "Experimental frame detector and dodge gesture installed"
+
       - name: Build debug APK
         shell: bash
         run: |
