@@ -54,7 +54,7 @@ class ProjectileMotionDetector {
 
         // Fixed small frame keeps CPU load predictable on mid-range phones.
         val w = 180
-        val h = (w.toFloat() * srcH / srcW).toInt().coerceIn(90, 150)
+        val h = (w.toFloat() * srcH / srcW).toInt().coerceAtLeast(1)
         val pixels = IntArray(w * h)
         for (y in 0 until h) {
             val sy = (y.toLong() * srcH / h).toInt().coerceAtMost(srcH - 1)
@@ -97,7 +97,7 @@ class ProjectileMotionDetector {
                 val saturation = brightest - darkest
 
                 // Small colorful moving objects only; broad flashes are rejected later.
-                mask[i] = delta >= 105 && brightest >= 125 && saturation >= 48
+                mask[i] = delta >= 78 && brightest >= 125 && saturation >= 48
             }
         }
 
@@ -295,13 +295,22 @@ class ProjectileMotionDetector {
             val height = maxY - minY + 1
             if (count !in 3..120 || width !in 2..18 || height !in 2..18) continue
 
+            val meanR = sumR.toFloat() / count
+            val meanG = sumG.toFloat() / count
+            val meanB = sumB.toFloat() / count
+            val aspect = width.toFloat() / height.toFloat()
+            val isRoundMarker = aspect in 0.72f..1.38f &&
+                ((meanG > meanR * 1.12f && meanG > meanB * 1.05f) ||
+                 (meanB > meanR * 1.12f && meanB > meanG * 1.02f))
+            if (isRoundMarker) continue
+
             result.add(
                 Blob(
                     sumX.toFloat() / count,
                     sumY.toFloat() / count,
-                    sumR.toFloat() / count,
-                    sumG.toFloat() / count,
-                    sumB.toFloat() / count,
+                    meanR,
+                    meanG,
+                    meanB,
                     timestampNs
                 )
             )
