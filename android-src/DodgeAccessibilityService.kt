@@ -163,55 +163,12 @@ class DodgeAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchDodge(moveX: Float, moveY: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            setGestureStatus("жест: Android < 7")
-            return
-        }
-        val length = sqrt(moveX * moveX + moveY * moveY)
-        if (length < 0.01f) {
-            setGestureStatus("жест: неверное направление")
-            return
-        }
-
-        val metrics = resources.displayMetrics
-        val width = metrics.widthPixels.toFloat()
-        val height = metrics.heightPixels.toFloat()
-
-        // Brawl Stars' default lower-left virtual joystick; custom layouts need calibration.
-        // Calibrated to the visible lower-left joystick in the supplied tablet recording.
-        val startX = width * 0.14f
-        val startY = height * 0.89f
-        val drag = min(width, height) * 0.22f
-        val dx = (moveX / length) * drag
-        val dy = (moveY / length) * drag
-        val endX = (startX + dx).coerceIn(width * 0.025f, width * 0.34f)
-        val endY = (startY + dy).coerceIn(height * 0.58f, height * 0.96f)
-
-        val path = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
-            .build()
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                setGestureStatus("ввод завершён • движение не проверено")
-                Log.i("BrawlDodge", "Gesture completed")
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                setGestureStatus("жест: отменён")
-                Log.w("BrawlDodge", "Gesture cancelled")
-            }
-        }, mainHandler)
-        if (accepted) {
-            setGestureStatus("жест: принят системой")
-            Log.i("BrawlDodge", "Gesture accepted by AccessibilityService")
-        } else {
-            setGestureStatus("жест: отклонён системой")
-            Log.e("BrawlDodge", "Gesture rejected by AccessibilityService")
-        }
+        // dispatchGesture() cancels an in-progress user touch on Android.
+        // Preserve the player's manual joystick input instead of interrupting it.
+        // A second independent touch stream is not available to an ordinary
+        // non-root AccessibilityService.
+        setGestureStatus("автожест отключён • ручное управление сохранено")
+        Log.i("BrawlDodge", "Auto gesture skipped to preserve manual touch")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
