@@ -100,7 +100,7 @@ class ProjectileMotionDetector {
             }
         }
 
-        val blobs = components(mask, w, h)
+        val blobs = components(mask, pixels, w, h)
         updateTracks(blobs)
 
         val playerX = w * 0.50f
@@ -189,7 +189,7 @@ class ProjectileMotionDetector {
         tracks.removeAll { it.missed > 1 || (it.triggered && it.missed > 0) }
     }
 
-    private fun components(mask: BooleanArray, w: Int, h: Int): List<Blob> {
+    private fun components(mask: BooleanArray, pixels: IntArray, w: Int, h: Int): List<Blob> {
         val seen = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         val result = ArrayList<Blob>()
@@ -216,8 +216,10 @@ class ProjectileMotionDetector {
                 val i = queue[head++]
                 val x = i % w
                 val y = i / w
-                val colorIndex = i
-                // Color is sampled from the current downscaled frame in the caller's mask index.
+                val color = pixels[i]
+                sumR += (color shr 16) and 255
+                sumG += (color shr 8) and 255
+                sumB += color and 255
                 sumX += x
                 sumY += y
                 count++
@@ -243,11 +245,14 @@ class ProjectileMotionDetector {
             val height = maxY - minY + 1
             if (count !in 3..42 || width !in 2..9 || height !in 2..9) continue
 
-            // Placeholder mean color replaced below from a pixel buffer-independent
-            // luminance proxy; spatial continuity still must persist across 3 frames.
-            val tone = (count * 1.0f).coerceIn(0f, 255f)
             result.add(
-                Blob(sumX.toFloat() / count, sumY.toFloat() / count, tone, tone, tone)
+                Blob(
+                    sumX.toFloat() / count,
+                    sumY.toFloat() / count,
+                    sumR.toFloat() / count,
+                    sumG.toFloat() / count,
+                    sumB.toFloat() / count
+                )
             )
         }
         return result
