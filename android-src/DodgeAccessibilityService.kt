@@ -157,7 +157,7 @@ class DodgeAccessibilityService : AccessibilityService() {
             val now = SystemClock.uptimeMillis()
             if (now - lastDodgeAt < 450L) return@post
             lastDodgeAt = now
-            setGestureStatus("жест: отправка")
+            setGestureStatus("уклонение: сильный ввод")
             dispatchDodge(threat.moveX, threat.moveY)
         }
     }
@@ -181,7 +181,7 @@ class DodgeAccessibilityService : AccessibilityService() {
         // Calibrated to the visible lower-left joystick in the supplied tablet recording.
         val startX = width * 0.14f
         val startY = height * 0.89f
-        val drag = min(width, height) * 0.12f
+        val drag = min(width, height) * 0.22f
         val dx = (moveX / length) * drag
         val dy = (moveY / length) * drag
         val endX = (startX + dx).coerceIn(width * 0.025f, width * 0.34f)
@@ -192,11 +192,11 @@ class DodgeAccessibilityService : AccessibilityService() {
             lineTo(endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 190))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
             .build()
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                setGestureStatus("жест: выполнен")
+                setGestureStatus("ввод завершён • движение не проверено")
                 Log.i("BrawlDodge", "Gesture completed")
             }
 
