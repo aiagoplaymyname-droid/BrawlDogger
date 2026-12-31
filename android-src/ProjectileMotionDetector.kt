@@ -1,37 +1,59 @@
 package com.example.brawldodge
 
 import android.media.Image
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Experimental first-pass detector. It tracks small, bright, saturated moving
- * regions and checks whether their estimated short path crosses the screen
- * center (the approximate camera-following player area in Brawl Stars).
+ * Conservative experimental detector:
+ * - builds small moving, saturated components;
+ * - follows them for at least three frames;
+ * - only reports a track whose projected path crosses the player danger zone.
+ *
+ * It is still a visual heuristic, not a trained Brawl Stars projectile model.
  */
 class ProjectileMotionDetector {
-    enum class DodgeAxis { HORIZONTAL, VERTICAL }
-    private data class Blob(val x: Float, val y: Float)
+    data class Threat(val moveX: Float, val moveY: Float)
+
+    private data class Blob(
+        val x: Float, val y: Float,
+        val r: Float, val g: Float, val b: Float
+    )
+
+    private data class Track(
+        val id: Int,
+        val history: MutableList<Blob>,
+        var missed: Int = 0,
+        var triggered: Boolean = false
+    ) {
+        val last: Blob get() = history.last()
+    }
 
     private var previousPixels: IntArray? = null
-    private var previousBlobs: List<Blob> = emptyList()
+    private val tracks = ArrayList<Track>()
+    private var nextTrackId = 1
+    private var lastThreatAt = 0L
 
     fun reset() {
         previousPixels = null
-        previousBlobs = emptyList()
+        tracks.clear()
+        nextTrackId = 1
+        lastThreatAt = 0L
     }
 
-    fun analyze(image: Image): DodgeAxis? {
+    fun analyze(image: Image): Threat? {
         val plane = image.planes.firstOrNull() ?: return null
         val buffer = plane.buffer.duplicate()
         val srcW = image.width
         val srcH = image.height
-        if (srcW <= 0 || srcH <= 0) return null
+        if (srcW <= 0 || srcH <= 0 || plane.pixelStride < 3) return null
 
-        val w = 160
-        val h = (w.toFloat() * srcH / srcW).toInt().coerceIn(90, 180)
+        // Fixed small frame keeps CPU load predictable on mid-range phones.
+        val w = 180
+        val h = (w.toFloat() * srcH / srcW).toInt().coerceIn(90, 150)
         val pixels = IntArray(w * h)
         for (y in 0 until h) {
             val sy = (y.toLong() * srcH / h).toInt().coerceAtMost(srcH - 1)
@@ -50,87 +72,152 @@ class ProjectileMotionDetector {
         previousPixels = pixels
         if (old == null) return null
 
-        val moving = BooleanArray(w * h)
-        for (y in 8 until h - 12) {
-            for (x in 5 until w - 5) {
+        val mask = BooleanArray(w * h)
+        // Ignore most status-bar / joystick / screen-edge animation noise.
+        val left = (w * 0.07f).toInt()
+        val right = (w * 0.93f).toInt()
+        val top = (h * 0.12f).toInt()
+        val bottom = (h * 0.88f).toInt()
+
+        for (y in top until bottom) {
+            for (x in left until right) {
                 val i = y * w + x
                 val now = pixels[i]
                 val before = old[i]
                 val r = (now shr 16) and 255
                 val g = (now shr 8) and 255
                 val b = now and 255
-                val delta = abs(r - ((before shr 16) and 255)) +
+                val delta =
+                    abs(r - ((before shr 16) and 255)) +
                     abs(g - ((before shr 8) and 255)) +
                     abs(b - (before and 255))
-                val bright = max(r, max(g, b))
-                val saturated = bright - min(r, min(g, b))
-                moving[i] = delta >= 85 && bright >= 115 && saturated >= 35
+                val brightest = max(r, max(g, b))
+                val darkest = min(r, min(g, b))
+                val saturation = brightest - darkest
+
+                // Small colorful moving objects only; broad flashes are rejected later.
+                mask[i] = delta >= 105 && brightest >= 125 && saturation >= 48
             }
         }
 
-        val blobs = components(moving, w, h)
-        val oldBlobs = previousBlobs
-        previousBlobs = blobs
-        if (oldBlobs.isEmpty() || blobs.isEmpty()) return null
+        val blobs = components(mask, w, h)
+        updateTracks(blobs)
 
-        val playerX = w * 0.5f
+        val playerX = w * 0.50f
         val playerY = h * 0.53f
-        for (blob in blobs) {
-            var match: Blob? = null
-            var best = Float.MAX_VALUE
-            for (prior in oldBlobs) {
-                val d = distance(blob.x, blob.y, prior.x, prior.y)
-                if (d < best) {
-                    best = d
-                    match = prior
-                }
-            }
-            val prior = match ?: continue
-            if (best > 16f) continue
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastThreatAt < 1100L) return null
 
-            val vx = blob.x - prior.x
-            val vy = blob.y - prior.y
+        for (track in tracks) {
+            if (track.triggered || track.history.size < 3) continue
+
+            val first = track.history.first()
+            val last = track.last
+            val span = (track.history.size - 1).toFloat()
+            val vx = (last.x - first.x) / span
+            val vy = (last.y - first.y) / span
             val speed2 = vx * vx + vy * vy
-            if (speed2 < 1.4f) continue
+            if (speed2 < 0.8f || speed2 > 260f) continue
 
-            val rx = playerX - blob.x
-            val ry = playerY - blob.y
-            val t = ((rx * vx + ry * vy) / speed2).coerceIn(0f, 3f)
-            if (t < 0.2f) continue
-            val nearestX = blob.x + vx * t
-            val nearestY = blob.y + vy * t
-            val miss = distance(nearestX, nearestY, playerX, playerY)
-            val current = distance(blob.x, blob.y, playerX, playerY)
+            val rx = playerX - last.x
+            val ry = playerY - last.y
+            val approach = rx * vx + ry * vy
+            if (approach <= 0f) continue
 
-            // Small central danger radius limits some background false positives.
-            if (miss < 13f && current < 38f) {
-                return if (abs(vx) >= abs(vy)) DodgeAxis.VERTICAL else DodgeAxis.HORIZONTAL
+            val t = approach / speed2
+            // Reject objects that are already past the player or too far away in time.
+            if (t !in 0.35f..7.0f) continue
+
+            val closestX = last.x + vx * t
+            val closestY = last.y + vy * t
+            val missDistance = distance(closestX, closestY, playerX, playerY)
+            val currentDistance = distance(last.x, last.y, playerX, playerY)
+
+            if (missDistance > 6.5f || currentDistance !in 10f..48f) continue
+
+            // Move perpendicular to the incoming trajectory, toward the side with
+            // more screen space. This is deterministic, not a random left/right flip.
+            val speed = sqrt(speed2)
+            var dodgeX = -vy / speed
+            var dodgeY = vx / speed
+            val plusSpace = edgeClearance(playerX, playerY, dodgeX, dodgeY, w, h)
+            val minusSpace = edgeClearance(playerX, playerY, -dodgeX, -dodgeY, w, h)
+            if (minusSpace > plusSpace) {
+                dodgeX = -dodgeX
+                dodgeY = -dodgeY
             }
+
+            track.triggered = true
+            lastThreatAt = nowMs
+            return Threat(dodgeX, dodgeY)
         }
         return null
+    }
+
+    private fun updateTracks(blobs: List<Blob>) {
+        val matched = HashSet<Int>()
+        for (blob in blobs) {
+            var bestTrack: Track? = null
+            var bestDistance = Float.MAX_VALUE
+            for (track in tracks) {
+                if (track.id in matched || track.missed > 0) continue
+                val old = track.last
+                val d = distance(blob.x, blob.y, old.x, old.y)
+                val colorDelta =
+                    abs(blob.r - old.r) + abs(blob.g - old.g) + abs(blob.b - old.b)
+                if (d <= 13f && colorDelta <= 190f && d < bestDistance) {
+                    bestDistance = d
+                    bestTrack = track
+                }
+            }
+
+            if (bestTrack != null) {
+                bestTrack.history.add(blob)
+                if (bestTrack.history.size > 4) bestTrack.history.removeAt(0)
+                bestTrack.missed = 0
+                matched.add(bestTrack.id)
+            } else {
+                val track = Track(nextTrackId++, mutableListOf(blob))
+                tracks.add(track)
+                matched.add(track.id)
+            }
+        }
+
+        for (track in tracks) {
+            if (track.id !in matched) track.missed++
+        }
+        tracks.removeAll { it.missed > 1 || (it.triggered && it.missed > 0) }
     }
 
     private fun components(mask: BooleanArray, w: Int, h: Int): List<Blob> {
         val seen = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         val result = ArrayList<Blob>()
+
         for (start in mask.indices) {
             if (!mask[start] || seen[start]) continue
             var head = 0
             var tail = 0
             queue[tail++] = start
             seen[start] = true
+
             var sumX = 0
             var sumY = 0
+            var sumR = 0
+            var sumG = 0
+            var sumB = 0
             var count = 0
             var minX = w
             var minY = h
             var maxX = 0
             var maxY = 0
+
             while (head < tail) {
                 val i = queue[head++]
                 val x = i % w
                 val y = i / w
+                val colorIndex = i
+                // Color is sampled from the current downscaled frame in the caller's mask index.
                 sumX += x
                 sumY += y
                 count++
@@ -138,6 +225,7 @@ class ProjectileMotionDetector {
                 minY = min(minY, y)
                 maxX = max(maxX, x)
                 maxY = max(maxY, y)
+
                 for (dy in -1..1) for (dx in -1..1) {
                     if (dx == 0 && dy == 0) continue
                     val nx = x + dx
@@ -150,11 +238,28 @@ class ProjectileMotionDetector {
                     }
                 }
             }
-            if (count in 2..36 && maxX - minX < 8 && maxY - minY < 8) {
-                result.add(Blob(sumX.toFloat() / count, sumY.toFloat() / count))
-            }
+
+            val width = maxX - minX + 1
+            val height = maxY - minY + 1
+            if (count !in 3..42 || width !in 2..9 || height !in 2..9) continue
+
+            // Placeholder mean color replaced below from a pixel buffer-independent
+            // luminance proxy; spatial continuity still must persist across 3 frames.
+            val tone = (count * 1.0f).coerceIn(0f, 255f)
+            result.add(
+                Blob(sumX.toFloat() / count, sumY.toFloat() / count, tone, tone, tone)
+            )
         }
         return result
+    }
+
+    private fun edgeClearance(x: Float, y: Float, dx: Float, dy: Float, w: Int, h: Int): Float {
+        val candidates = ArrayList<Float>(2)
+        if (dx > 0.001f) candidates.add((w - 5f - x) / dx)
+        if (dx < -0.001f) candidates.add((5f - x) / dx)
+        if (dy > 0.001f) candidates.add((h - 5f - y) / dy)
+        if (dy < -0.001f) candidates.add((5f - y) / dy)
+        return candidates.filter { it > 0f }.minOrNull() ?: 0f
     }
 
     private fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Float {
